@@ -1,0 +1,798 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>OCR Table Extractor — Integrated</title>
+
+  <!-- Tesseract.js v4 -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@4/dist/tesseract.min.js"></script>
+
+  <!-- Firebase (module loaded in-page) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+    import { getFirestore, collection, addDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAK0VOx2K98ONuavT_zq5g0Vzd9bL-C-O0",
+      authDomain: "imagescanner-dcfc7.firebaseapp.com",
+      projectId: "imagescanner-dcfc7",
+      storageBucket: "imagescanner-dcfc7.firebasestorage.app",
+      messagingSenderId: "120805187464",
+      appId: "1:120805187464:web:aea016696620b343b0a43d",
+      measurementId: "G-D3YC5SSPK4"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+
+    // expose Firestore helpers to global scope for older inline code
+    window.firebaseDB = db;
+    window.firebaseAddDoc = addDoc;
+    window.firebaseCollection = collection;
+  </script>
+
+  <style>
+    /* ----------------------
+       THEMES
+       Default (dark) + .light override
+       ---------------------- */
+    :root{
+      --bg: #071026;
+      --panel: #0b1220;
+      --text: #e6eef8;
+      --muted: #9aa8c3;
+      --accent: #ff7a59;
+      --accent-2: #4bd1b6;
+      --card-pad: 14px;
+      --radius: 12px;
+      --mono: "Segoe UI Mono", "Roboto Mono", Menlo, monospace;
+    }
+
+    body.light {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --text: #0b1220;
+      --muted: #52637a;
+      --accent: #2563eb;
+      --accent-2: #06b6d4;
+    }
+
+    html,body{
+      height:100%;
+      margin:0;
+      background:
+        radial-gradient(1200px 400px at 10% 10%, rgba(75,209,182,0.03), transparent 10%),
+        linear-gradient(180deg, var(--bg) 0%, var(--bg) 100%);
+      font-family: Inter, Roboto, Arial, sans-serif;
+      color: var(--text);
+      -webkit-font-smoothing:antialiased;
+      transition: background 0.2s ease, color 0.2s ease;
+    }
+
+    .wrap{max-width:1100px;margin:20px auto;padding:18px}
+    header.app-header{
+      display:flex;gap:14px;align-items:center;padding:18px;border-radius:14px;
+      background:linear-gradient(90deg, rgba(255,122,89,0.08), rgba(75,209,182,0.03));
+      border:1px solid rgba(255,255,255,0.03);
+    }
+    header.app-header img{width:64px;height:64px;border-radius:10px;object-fit:cover}
+    header h1{margin:0;font-size:20px;color:var(--text)}
+    header p{margin:0;color:var(--muted);font-size:13px}
+
+    .layout{display:grid;grid-template-columns:1fr 420px;gap:18px;margin-top:18px}
+    @media (max-width:980px){ .layout{grid-template-columns:1fr; } }
+
+    .panel{
+      background: linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.005));
+      padding: var(--card-pad);
+      border-radius: var(--radius);
+      border: 1px solid rgba(255,255,255,0.03);
+      box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+      color: var(--text);
+    }
+
+    .controls{display:flex;gap:10px;flex-wrap:wrap}
+    .btn{padding:10px 12px;border-radius:10px;border:0;font-weight:700;cursor:pointer;font-size:13px}
+    .btn.strong{background:var(--accent);color:#031018}
+    .btn.ghost{background:transparent;border:1px solid rgba(255,255,255,0.04);color:var(--muted)}
+    .small{font-size:13px;color:var(--muted)}
+
+    #preview, #cleanedPreview{width:100%;border-radius:8px;border:1px solid rgba(255,255,255,0.03);display:block;background:transparent}
+    video#camera{width:100%;border-radius:8px;background:#02111a;display:none}
+
+    .progress{height:8px;background:rgba(255,255,255,0.03);border-radius:999px;overflow:hidden;display:none;margin-top:10px}
+    .progress > i{display:block;height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent-2))}
+
+    .muted{color:var(--muted)}
+    .ocr-table{width:100%;border-collapse:collapse;margin-top:12px}
+    .ocr-table th, .ocr-table td{border:1px solid rgba(255,255,255,0.03);padding:10px;font-size:14px;text-align:left;color:var(--text)}
+    .ocr-table th{background:rgba(255,255,255,0.02);font-weight:700;color:var(--text)}
+
+    .json-box{background:transparent;border-radius:8px;padding:10px;color:var(--text);max-height:280px;overflow:auto;font-family:var(--mono);font-size:13px;border:1px solid rgba(255,255,255,0.03)}
+    .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+    .note{font-size:13px;color:var(--muted);margin-top:10px}
+
+    /* small responsive tweaks */
+    @media (max-width:420px){
+      header.app-header img{display:none}
+      .layout{grid-template-columns:1fr}
+    }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <header class="app-header">
+      <img src="C:\Users\monik\Downloads\html ocr\logo.jpeg" alt="logo">
+      <div>
+        <h1>OCR Table Extractor</h1>
+        <p>Clean + detect table columns → preview table → save JSON to Firestore</p>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- Main column -->
+      <div>
+        <div class="panel">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="small muted">INPUT</div>
+              <strong>Camera or Upload</strong>
+            </div>
+            <div class="small muted">Improved preprocessing • Tesseract v4</div>
+          </div>
+
+          <div style="margin-top:12px" class="controls">
+            <button class="btn strong" onclick="openCamera()">Open Camera</button>
+            <button class="btn ghost" onclick="document.getElementById('fileInput').click()">Upload</button>
+            <input id="fileInput" type="file" accept="image/*" style="display:none" onchange="onFile(event)">
+            <button class="btn ghost" onclick="toggleTheme()">Toggle Theme</button>
+            <div style="flex:1"></div>
+            <label style="display:flex;align-items:center;gap:8px">
+              <input id="useHeader" type="checkbox"/> <span class="small muted">First row is header</span>
+            </label>
+          </div>
+
+          <div style="margin-top:12px;display:flex;gap:12px;align-items:flex-start">
+            <div style="flex:1">
+              <video id="camera" autoplay playsinline></video>
+              <img id="preview" alt="original preview" style="display:none"/>
+            </div>
+            <div style="width:180px">
+              <img id="cleanedPreview" alt="cleaned preview" style="display:none;max-height:260px;object-fit:contain"/>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:10px;margin-top:12px;align-items:center">
+            <button id="captureBtn" class="btn ghost" style="display:none" onclick="capture()">Capture</button>
+            <button id="closeBtn" class="btn ghost" style="display:none" onclick="closeCamera()">Close</button>
+            <button id="extractTextBtn" class="btn ghost" onclick="startOCR()">Extract Text</button>
+            <button id="extractTableBtn" class="btn strong" onclick="startTableOCR()">Extract Table</button>
+            <button class="btn ghost" onclick="toggleCleanedPreview()">Toggle cleaned preview</button>
+            <div style="flex:1"></div>
+            <div class="small muted">Progress</div>
+          </div>
+
+          <div class="progress" id="progressBar"><i></i></div>
+        </div>
+
+        <div class="panel" style="margin-top:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <div class="small muted">RESULT</div>
+              <div id="resultTitle" style="font-weight:800">Extracted text</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center">
+              <button class="btn ghost" onclick="copyText()">Copy</button>
+              <button class="btn ghost" onclick="saveToFirebase()">Save</button>
+              <button class="btn ghost" onclick="openHistory()">Open Console</button>
+            </div>
+          </div>
+
+          <div id="resultBox" style="margin-top:12px;color:var(--muted)">No text yet. Upload or capture then press Extract.</div>
+
+          <div id="tablePreview" style="margin-top:12px"></div>
+        </div>
+      </div>
+
+      <!-- Right column: JSON & info -->
+      <div>
+        <div class="panel">
+          <div class="small muted">PREVIEW JSON</div>
+          <strong id="jsonTitle">No table JSON yet</strong>
+          <pre id="jsonBox" class="json-box">[]</pre>
+
+          <div class="actions">
+            <button class="btn strong" onclick="downloadJSON()">Download JSON</button>
+            <button class="btn ghost" onclick="clearJSON()">Clear</button>
+          </div>
+
+          <div class="note muted">Use "First row is header" for column names. Cleaned preview helps debugging OCR.</div>
+        </div>
+
+        <div class="panel" style="margin-top:14px">
+          <div class="small muted">ABOUT</div>
+          <div class="note">This page uses client-side Tesseract (v4). For much higher reliability on production, use Google Cloud Vision or ML Kit backend.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ------------------------------------------------------------------------
+       Full integrated JS:
+       - Preprocessing (adaptive threshold, sharpen)
+       - OCR (text + table)
+       - Theme toggle (dark/light)
+       - Save TEXT -> ocr_texts
+       - Save TABLE -> production_data
+       ------------------------------------------------------------------------ */
+
+    // state
+    let selectedImage = null;
+    let extractedText = '';
+    let extractedTable = { columns: [], rows: [] };
+    let cameraStream = null;
+    let lastTableJSON = [];
+    let showCleaned = false;
+
+    // DOM
+    const fileInput = document.getElementById('fileInput');
+    const preview = document.getElementById('preview');
+    const cleanedPreview = document.getElementById('cleanedPreview');
+    const cameraEl = document.getElementById('camera');
+    const captureBtn = document.getElementById('captureBtn');
+    const closeBtn = document.getElementById('closeBtn');
+    const progressBar = document.getElementById('progressBar');
+    const resultBox = document.getElementById('resultBox');
+    const tablePreview = document.getElementById('tablePreview');
+    const resultTitle = document.getElementById('resultTitle');
+    const jsonBox = document.getElementById('jsonBox');
+    const jsonTitle = document.getElementById('jsonTitle');
+    const useHeader = document.getElementById('useHeader');
+
+    function setProgress(p){
+      progressBar.style.display = 'block';
+      progressBar.querySelector('i').style.width = Math.round(p*100) + '%';
+      if (p >= 1) setTimeout(()=> progressBar.style.display='none', 350);
+    }
+
+    /* ---------- Theme toggle ---------- */
+    function toggleTheme(){
+      document.body.classList.toggle('light');
+    }
+
+    /* ---------- Utilities: image <-> canvas ---------- */
+    function blobToImage(blob){
+      return new Promise((resolve,reject)=>{
+        const img = new Image();
+        img.onload = ()=> resolve(img);
+        img.onerror = reject;
+        img.src = URL.createObjectURL(blob);
+      });
+    }
+    function imageToCanvas(img, maxDim=2000){
+      const canvas = document.createElement('canvas');
+      let w = img.naturalWidth || img.width;
+      let h = img.naturalHeight || img.height;
+      if (Math.max(w,h) > maxDim){
+        const scale = maxDim / Math.max(w,h);
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
+      } else {
+        const minSide = Math.min(w,h);
+        if (minSide < 800){
+          const scale = 1200 / Math.max(1, minSide);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+      }
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0,0,w,h);
+      ctx.drawImage(img,0,0,w,h);
+      return canvas;
+    }
+
+    // simple unsharp mask (sharpen)
+    function sharpenCanvas(canvas){
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      const src = ctx.getImageData(0,0,w,h);
+      const dst = ctx.createImageData(w,h);
+      const k = [ -1, -1, -1, -1, 16, -1, -1, -1, -1 ];
+      const kSum = 8;
+      for (let y=1; y<h-1; y++){
+        for (let x=1; x<w-1; x++){
+          let r=0,g=0,b=0; let kIdx=0;
+          for (let ky=-1; ky<=1; ky++){
+            for (let kx=-1; kx<=1; kx++){
+              const ix = ((y+ky)*w + (x+kx))*4;
+              const kval = k[kIdx++];
+              r += src.data[ix] * kval;
+              g += src.data[ix+1] * kval;
+              b += src.data[ix+2] * kval;
+            }
+          }
+          const id = (y*w + x)*4;
+          dst.data[id] = Math.min(255, Math.max(0, Math.round(r / kSum)));
+          dst.data[id+1] = Math.min(255, Math.max(0, Math.round(g / kSum)));
+          dst.data[id+2] = Math.min(255, Math.max(0, Math.round(b / kSum)));
+          dst.data[id+3] = 255;
+        }
+      }
+      ctx.putImageData(dst, 0, 0);
+      return canvas;
+    }
+
+    /* ---------- Preprocessing (grayscale -> adaptive threshold -> blur -> sharpen) ---------- */
+    async function preprocessImage(blob){
+      const img = await blobToImage(blob);
+      let canvas = imageToCanvas(img, 2000);
+      const ctx = canvas.getContext('2d');
+
+      // grayscale + contrast
+      let imgData = ctx.getImageData(0,0,canvas.width,canvas.height);
+      for (let i=0;i<imgData.data.length;i+=4){
+        const r = imgData.data[i], g = imgData.data[i+1], b = imgData.data[i+2];
+        const y = Math.round(0.2126*r + 0.7152*g + 0.0722*b);
+        const contrast = 1.45;
+        let v = Math.round(((y - 128) * contrast) + 128);
+        v = Math.max(0, Math.min(255, v));
+        imgData.data[i] = imgData.data[i+1] = imgData.data[i+2] = v;
+      }
+      ctx.putImageData(imgData, 0, 0);
+
+      // local mean adaptive threshold (integral image)
+      const w = canvas.width, h = canvas.height;
+      imgData = ctx.getImageData(0,0,w,h);
+      const data = imgData.data;
+      const integral = new Float64Array((w+1)*(h+1));
+      for (let y=0;y<h;y++){
+        let rowSum = 0;
+        for (let x=0;x<w;x++){
+          const idx = (y*w + x)*4;
+          const val = data[idx];
+          rowSum += val;
+          integral[(y+1)*(w+1) + (x+1)] = integral[y*(w+1) + (x+1)] + rowSum;
+        }
+      }
+      const out = ctx.createImageData(w,h);
+      const res = out.data;
+      const S = Math.max(15, Math.floor(Math.min(w,h) / 16)); // local window
+      for (let y=0;y<h;y++){
+        const y1 = Math.max(0, y - S), y2 = Math.min(h-1, y + S);
+        for (let x=0;x<w;x++){
+          const x1 = Math.max(0, x - S), x2 = Math.min(w-1, x + S);
+          const area = (x2 - x1 + 1)*(y2 - y1 + 1);
+          const sum = integral[(y2+1)*(w+1) + (x2+1)] - integral[(y1)*(w+1) + (x2+1)]
+                    - integral[(y2+1)*(w+1) + (x1)] + integral[(y1)*(w+1) + (x1)];
+          const localMean = sum / area;
+          const idx = (y*w + x)*4;
+          const val = data[idx];
+          const thresh = localMean * 0.92;
+          const outv = (val < thresh) ? 0 : 255;
+          res[idx] = res[idx+1] = res[idx+2] = outv;
+          res[idx+3] = 255;
+        }
+      }
+      ctx.putImageData(out, 0, 0);
+
+      // small blur 1px
+      const blurRadius = 1;
+      if (blurRadius>0){
+        imgData = ctx.getImageData(0,0,w,h);
+        const src = imgData.data;
+        const tmp = new Uint8ClampedArray(src.length);
+        for (let y=0;y<h;y++){
+          for (let x=0;x<w;x++){
+            let sum=0,cnt=0;
+            for (let k=-blurRadius;k<=blurRadius;k++){
+              const xx = Math.min(w-1, Math.max(0, x+k));
+              const idx = (y*w + xx)*4;
+              sum += src[idx];
+              cnt++;
+            }
+            const idx2 = (y*w + x)*4;
+            tmp[idx2] = tmp[idx2+1] = tmp[idx2+2] = Math.round(sum/cnt);
+            tmp[idx2+3] = 255;
+          }
+        }
+        const out2 = new Uint8ClampedArray(src.length);
+        for (let x=0;x<w;x++){
+          for (let y=0;y<h;y++){
+            let sum=0,cnt=0;
+            for (let k=-blurRadius;k<=blurRadius;k++){
+              const yy = Math.min(h-1, Math.max(0, y+k));
+              const idx = (yy*w + x)*4;
+              sum += tmp[idx];
+              cnt++;
+            }
+            const idx2 = (y*w + x)*4;
+            out2[idx2] = out2[idx2+1] = out2[idx2+2] = Math.round(sum/cnt);
+            out2[idx2+3] = 255;
+          }
+        }
+        ctx.putImageData(new ImageData(out2, w, h), 0, 0);
+      }
+
+      // sharpen
+      canvas = sharpenCanvas(canvas);
+
+      const blobOut = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      return { blob: blobOut, width: canvas.width, height: canvas.height };
+    }
+
+    /* ---------- File handlers & camera ---------- */
+    function onFile(e){
+      const f = e.target.files[0];
+      if (!f) return;
+      selectedImage = f;
+      preview.src = URL.createObjectURL(f);
+      preview.style.display = 'block';
+      cameraEl.style.display = 'none';
+      captureBtn.style.display = 'none';
+      closeBtn.style.display = 'none';
+      cleanedPreview.style.display = 'none';
+    }
+
+    async function openCamera(){
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }});
+        cameraEl.srcObject = cameraStream;
+        cameraEl.style.display = 'block';
+        preview.style.display = 'none';
+        captureBtn.style.display = 'inline-block';
+        closeBtn.style.display = 'inline-block';
+      } catch (e){
+        alert('Camera error: ' + e.message);
+      }
+    }
+
+    function capture(){
+      const canvas = document.createElement('canvas');
+      canvas.width = cameraEl.videoWidth || 1280;
+      canvas.height = cameraEl.videoHeight || 720;
+      canvas.getContext('2d').drawImage(cameraEl, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(b=>{
+        selectedImage = b;
+        preview.src = URL.createObjectURL(b);
+        preview.style.display = 'block';
+        cameraEl.style.display = 'none';
+        captureBtn.style.display = 'none';
+        closeBtn.style.display = 'none';
+        if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop());
+        cleanedPreview.style.display = 'none';
+      }, 'image/jpeg', 0.95);
+    }
+
+    function closeCamera(){
+      if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop());
+      cameraEl.style.display = 'none';
+      captureBtn.style.display = 'none';
+      closeBtn.style.display = 'none';
+    }
+
+    function toggleCleanedPreview(){
+      showCleaned = !showCleaned;
+      cleanedPreview.style.display = showCleaned ? 'block' : 'none';
+    }
+
+    /* ---------- OCR: TEXT (v4 API) ---------- */
+    async function startOCR(){
+      if (!selectedImage) return alert('Please upload or capture an image first');
+      resultTitle.innerText = 'Extracted text';
+      tablePreview.innerHTML = '';
+      jsonBox.textContent = '[]'; jsonTitle.innerText = 'No table JSON yet';
+      resultBox.innerText = 'Preprocessing image...'; setProgress(0.05);
+
+      const proc = await preprocessImage(selectedImage);
+      setProgress(0.20);
+
+      // show cleaned preview if requested
+      cleanedPreview.src = URL.createObjectURL(proc.blob);
+      if (showCleaned) cleanedPreview.style.display = 'block';
+
+      resultBox.innerText = 'Running OCR...'; setProgress(0.25);
+
+      try {
+        const res = await Tesseract.recognize(proc.blob, 'eng', {
+          logger: m => {
+            if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+              setProgress(0.25 + m.progress * 0.65);
+            }
+          },
+          tessedit_pageseg_mode: '6',
+          user_defined_dpi: '300'
+        });
+
+        extractedText = (res && res.data && res.data.text) ? res.data.text.trim() : '';
+        resultBox.innerText = extractedText || 'No text detected';
+      } catch (e){
+        resultBox.innerText = 'OCR error: ' + e.message;
+      } finally {
+        setProgress(1);
+      }
+    }
+
+    /* ---------- OCR: TABLE (v4 API) ---------- */
+    async function startTableOCR(){
+      if (!selectedImage) return alert('Please upload or capture an image first');
+      resultTitle.innerText = 'Extracted table';
+      resultBox.innerText = 'Preprocessing image...'; setProgress(0.05);
+      tablePreview.innerHTML = '';
+      jsonBox.textContent = '[]'; jsonTitle.innerText = 'No table JSON yet';
+
+      const proc = await preprocessImage(selectedImage);
+      setProgress(0.22);
+
+      // cleaned preview
+      cleanedPreview.src = URL.createObjectURL(proc.blob);
+      if (showCleaned) cleanedPreview.style.display = 'block';
+
+      resultBox.innerText = 'Running OCR (table extraction)...'; setProgress(0.28);
+
+      try {
+        const res = await Tesseract.recognize(proc.blob, 'eng', {
+          logger: m => {
+            if (m.status === 'recognizing text' && typeof m.progress === 'number'){
+              setProgress(0.28 + m.progress * 0.66);
+            }
+          },
+          tessedit_pageseg_mode: '6',
+          user_defined_dpi: '300'
+        });
+
+        const data = res && res.data ? res.data : null;
+        const words = (data && data.words) ? data.words : [];
+
+        if (!words || words.length === 0){
+          resultBox.innerText = (data && data.text) ? data.text.trim() : 'No words detected';
+          setProgress(1);
+          return;
+        }
+
+        // defensive word boxes
+        const wordBoxes = words.map(w=>{
+          const bbox = w.bbox || {};
+          const x0 = (bbox.x0 !== undefined) ? bbox.x0 : (bbox.x !== undefined ? bbox.x : 0);
+          const x1 = (bbox.x1 !== undefined) ? bbox.x1 : (bbox.x !== undefined && bbox.w !== undefined ? bbox.x + bbox.w : x0);
+          const y0 = (bbox.y0 !== undefined) ? bbox.y0 : (bbox.y !== undefined ? bbox.y : 0);
+          const y1 = (bbox.y1 !== undefined) ? bbox.y1 : (bbox.y !== undefined && bbox.h !== undefined ? bbox.y + bbox.h : y0);
+          const xCenter = (x0 + x1)/2;
+          const yCenter = (y0 + y1)/2;
+          return { text: (w.text||'').trim(), x0, x1, y0, y1, xCenter, yCenter, width: x1 - x0, height: y1 - y0 };
+        }).filter(w => w.text && w.text.length > 0);
+
+        if (!wordBoxes.length){
+          resultBox.innerText = 'No readable words after filtering';
+          setProgress(1);
+          return;
+        }
+
+        // sort vertically
+        wordBoxes.sort((a,b)=> a.yCenter - b.yCenter);
+
+        // median height threshold
+        const heights = wordBoxes.map(w=>w.height).filter(h=>h>0).sort((a,b)=>a-b);
+        const medianHeight = heights.length ? heights[Math.floor(heights.length/2)] : 18;
+        const rowThreshold = Math.max(10, medianHeight * 0.8);
+
+        // group into rows
+        const rows = [];
+        for (const w of wordBoxes){
+          let placed = false;
+          for (const r of rows){
+            if (Math.abs(r.avgY - w.yCenter) <= rowThreshold){
+              r.words.push(w);
+              r.avgY = (r.avgY * (r.words.length-1) + w.yCenter) / r.words.length;
+              placed = true; break;
+            }
+          }
+          if (!placed){
+            rows.push({ avgY: w.yCenter, words: [w] });
+          }
+        }
+        rows.forEach(r => r.words.sort((a,b)=> a.xCenter - b.xCenter));
+
+        // cluster column centers
+        const xCentersAll = wordBoxes.map(w=>w.xCenter).sort((a,b)=>a-b);
+        const colThreshold = Math.max(18, medianHeight * 1.2);
+        const colBins = [];
+        for (const x of xCentersAll){
+          if (!colBins.length){ colBins.push({center:x, sum:x, count:1}); continue; }
+          const last = colBins[colBins.length-1];
+          if (Math.abs(x - last.center) <= colThreshold){
+            last.sum += x; last.count += 1; last.center = last.sum/last.count;
+          } else {
+            colBins.push({center:x, sum:x, count:1});
+          }
+        }
+        const colCenters = colBins.map(b=>b.center);
+
+        // map words to nearest column
+        const tableRows = rows.map(r=>{
+          const arr = new Array(colCenters.length).fill('');
+          for (const w of r.words){
+            let bestIdx = 0;
+            let bestD = Math.abs(w.xCenter - colCenters[0]);
+            for (let i=1;i<colCenters.length;i++){
+              const d = Math.abs(w.xCenter - colCenters[i]);
+              if (d < bestD){ bestD = d; bestIdx = i; }
+            }
+            // small-char heuristic
+            if (w.text.length === 1 && w.width <= Math.max(6, medianHeight * 0.35)){
+              const left = bestIdx-1 >=0 ? arr[bestIdx-1] : '';
+              const right = bestIdx+1 < arr.length ? arr[bestIdx+1] : '';
+              if (left && !right){ arr[bestIdx-1] = left + w.text; continue; }
+              if (!left && right){ arr[bestIdx+1] = right + w.text; continue; }
+            }
+            arr[bestIdx] = arr[bestIdx] ? (arr[bestIdx] + ' ' + w.text) : w.text;
+          }
+          return arr.map(c=> (c||'').trim());
+        });
+
+        // remove empty columns
+        const keepIdx = [];
+        for (let c=0;c<colCenters.length;c++){
+          const any = tableRows.some(r => r[c] && r[c].trim().length > 0);
+          if (any) keepIdx.push(c);
+        }
+        const filtered = tableRows.map(r => keepIdx.map(i=> (r[i] || '').trim()));
+
+        // detect columns & rows
+        let columns = [];
+        let dataRows = filtered.slice();
+        if (useHeader.checked && filtered.length > 0){
+          const first = filtered[0];
+          const alphaCount = first.filter(x => x && /[A-Za-z]/.test(x)).length;
+          if (alphaCount >= 1){
+            columns = first.map((h,i)=> h && h.length>0 ? h : ('col_' + (i+1)));
+            dataRows = filtered.slice(1);
+          }
+        }
+        if (!columns.length && filtered.length){
+          columns = filtered[0].map((_,i)=> 'col_' + (i+1)); // fallback
+          // keep all rows as dataRows
+        }
+
+        if (!filtered.length || columns.length === 0){
+          extractedTable = { columns: [], rows: [] };
+          resultBox.innerText = (res && res.data && res.data.text) ? res.data.text : 'No structured table detected.';
+          jsonBox.textContent = '[]'; jsonTitle.innerText = 'No table JSON yet';
+          setProgress(1);
+          return;
+        }
+
+        // package
+        extractedTable = { columns, rows: dataRows };
+        resultBox.innerText = `Detected table with ${columns.length} columns and ${dataRows.length} rows.`;
+        const arrObjs = dataRows.map(row =>{
+          const obj = {};
+          for (let i=0;i<columns.length;i++){
+            obj[columns[i]] = row[i] !== undefined ? row[i] : '';
+          }
+          return obj;
+        });
+        lastTableJSON = arrObjs;
+        jsonBox.textContent = JSON.stringify(arrObjs, null, 2);
+        jsonTitle.innerText = `Table JSON (${arrObjs.length} rows)`;
+
+        renderTablePreview(extractedTable);
+
+      } catch (e){
+        resultBox.innerText = 'Table OCR error: ' + e.message;
+      } finally {
+        setProgress(1);
+      }
+    }
+
+    /* ---------- render HTML table preview ---------- */
+    function renderTablePreview(t){
+      tablePreview.innerHTML = '';
+      if (!t || !t.columns || t.columns.length === 0){
+        tablePreview.innerHTML = '<div class="small muted">No table detected</div>'; return;
+      }
+      const tbl = document.createElement('table'); tbl.className = 'ocr-table';
+      const thead = document.createElement('thead'); const thr = document.createElement('tr');
+      t.columns.forEach(c => { const th = document.createElement('th'); th.innerText = c; thr.appendChild(th); });
+      thead.appendChild(thr); tbl.appendChild(thead);
+      const tbody = document.createElement('tbody');
+      t.rows.forEach(r=>{
+        const tr = document.createElement('tr');
+        for (let i=0;i<t.columns.length;i++){
+          const td = document.createElement('td'); td.innerText = r[i] || ''; tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody); tablePreview.appendChild(tbl);
+    }
+
+    /* ---------- copy / download / save ---------- */
+    function copyText(){
+      if (!extractedText) return alert('No text to copy');
+      navigator.clipboard.writeText(extractedText);
+      alert('Copied text to clipboard');
+    }
+    function downloadJSON(){
+      const data = lastTableJSON || [];
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+      a.download = 'table.json'; a.click();
+    }
+    function clearJSON(){
+      lastTableJSON = []; jsonBox.textContent = '[]'; jsonTitle.innerText = 'No table JSON yet';
+    }
+
+    /* ---------- Firebase saveers ----------
+       Requirements from you:
+       - extracted text -> collection "ocr_texts"
+       - extracted table -> collection "production_data"
+    */
+    async function saveExtractedText(text){
+      try {
+        await window.firebaseAddDoc(window.firebaseCollection(window.firebaseDB, 'ocr_texts'), {
+          text: text,
+          timestamp: new Date(),
+          type: 'text'
+        });
+        alert('Saved extracted text to ocr_texts');
+      } catch (err){
+        console.error('Save text error', err);
+        alert('Failed to save extracted text: ' + (err.message || err));
+      }
+    }
+
+    async function saveTableToProduction(tableJson, columns){
+      try {
+        await window.firebaseAddDoc(window.firebaseCollection(window.firebaseDB, 'production_data'), {
+          data: tableJson,
+          columns: columns || [],
+          timestamp: new Date(),
+          type: 'table'
+        });
+        alert('Saved table JSON to production_data');
+      } catch (err){
+        console.error('Save table error', err);
+        alert('Failed to save table to production_data: ' + (err.message || err));
+      }
+    }
+
+    // unified save button handler (saves text OR table to their respective collections)
+    async function saveToFirebase(){
+      try {
+        const title = (resultTitle.innerText || '').toLowerCase();
+        if (title.includes('table')){
+          if (!lastTableJSON || lastTableJSON.length === 0) return alert('No table JSON to save');
+          await saveTableToProduction(lastTableJSON, extractedTable.columns);
+        } else {
+          if (!extractedText || extractedText.trim().length === 0) return alert('No extracted text to save');
+          await saveExtractedText(extractedText);
+        }
+      } catch (e){
+        alert('Save failed: ' + (e.message || e));
+      }
+    }
+
+    function openHistory(){ window.open('https://console.firebase.google.com/project/imagescanner-dcfc7/firestore/data','_blank'); }
+
+    // exposers
+    window.onFile = onFile;
+    window.openCamera = openCamera;
+    window.closeCamera = closeCamera;
+    window.capture = capture;
+    window.startOCR = startOCR;
+    window.startTableOCR = startTableOCR;
+    window.copyText = copyText;
+    window.saveToFirebase = saveToFirebase;
+    window.openHistory = openHistory;
+    window.toggleCleanedPreview = toggleCleanedPreview;
+    window.downloadJSON = downloadJSON;
+    window.clearJSON = clearJSON;
+    window.toggleTheme = toggleTheme;
+
+  </script>
+</body>
+</html>
